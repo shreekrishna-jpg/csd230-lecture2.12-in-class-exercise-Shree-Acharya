@@ -1,113 +1,335 @@
-import { useEffect, useState } from 'react'
-import { Routes, Route } from 'react-router'
-import Navbar from './Navbar'
-import Home from './Home'
-import Book from './Book'
-import BookForm from './BookForm'
-import './App.css'
+import { useEffect, useState } from 'react';
+import { Route, Routes } from 'react-router';
+
+import api from './api/axiosConfig';
+import { useAuth } from './provider/AuthProvider';
+
+import Navbar from './Navbar';
+import Home from './Home';
+import Book from './Book';
+import BookForm from './BookForm.jsx';
+import ProtectedRoute from './routes/ProtectedRoute';
+
+import './App.css';
 
 function App() {
-  const [books, setBooks] = useState([]);
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin');
-  const [token, setToken] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const {
+    token,
+    setToken,
+    logout,
+    isAdmin
+  } = useAuth();
 
-  const handleLogin = async (e) => {
-    e.preventDefault();
+  const [books, setBooks] = useState([]);
+  const [username, setUsername] =
+      useState('admin');
+  const [password, setPassword] =
+      useState('admin');
+  const [loading, setLoading] =
+      useState(true);
+
+  /*
+   * Request a JWT from Spring Boot.
+   */
+  const handleLogin = async (event) => {
+    event.preventDefault();
+
     try {
-      const response = await fetch('/api/auth/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password })
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setToken(data.token);
-      } else {
-        alert("Login Failed.");
+      const response = await fetch(
+          '/api/auth/token',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type':
+                  'application/json'
+            },
+            body: JSON.stringify({
+              username,
+              password
+            })
+          }
+      );
+
+      if (!response.ok) {
+        alert(
+            'Login failed. Check your username and password.'
+        );
+
+        return;
       }
-    } catch (err) {
-      console.error("Login Error:", err);
+
+      const data = await response.json();
+
+      setToken(data.token);
+
+      alert(
+          'Handshake successful! RSA token received.'
+      );
+    } catch (error) {
+      console.error(
+          'Login error:',
+          error
+      );
+
+      alert(
+          'Could not connect to the Spring Boot server.'
+      );
     }
   };
 
+  /*
+   * Load the books when the user has a token.
+   */
   useEffect(() => {
     if (!token) {
+      setBooks([]);
       setLoading(false);
       return;
     }
+
     setLoading(true);
-    fetch('/api/rest/books', {
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-        .then(res => res.json())
-        .then(data => {
-          setBooks(data);
-          setLoading(false);
+
+    api
+        .get('/rest/books')
+        .then((response) => {
+          setBooks(response.data);
         })
-        .catch(err => {
-          console.error(err);
+        .catch((error) => {
+          console.error(
+              'Could not load books:',
+              error
+          );
+        })
+        .finally(() => {
           setLoading(false);
         });
   }, [token]);
 
-  const handleAddBook = (newBook) => setBooks([...books, newBook]);
+  /*
+   * Add a saved book to the current list.
+   */
+  const handleAddBook = (newBook) => {
+    setBooks((currentBooks) => [
+      ...currentBooks,
+      newBook
+    ]);
+  };
 
+  /*
+   * Delete a book from the backend.
+   */
   const handleDeleteBook = (id) => {
-    if (!window.confirm("Delete?")) return;
-    fetch(`/api/rest/books/${id}`, {
-      method: 'DELETE',
-      headers: { 'Authorization': `Bearer ${token}` }
-    }).then(res => {
-      if (res.ok) setBooks(books.filter(b => b.id !== id));
-    });
+    const confirmed = window.confirm(
+        'Delete this book?'
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    api
+        .delete(`/rest/books/${id}`)
+        .then(() => {
+          setBooks((currentBooks) =>
+              currentBooks.filter(
+                  (book) => book.id !== id
+              )
+          );
+        })
+        .catch((error) => {
+          console.error(
+              'Delete error:',
+              error
+          );
+
+          alert(
+              'Delete failed. Only administrators can delete books.'
+          );
+        });
   };
 
-  const handleUpdateBook = (id, data) => {
-    fetch(`/api/rest/books/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify(data)
-    })
-        .then(res => res.json())
-        .then(saved => setBooks(books.map(b => (b.id === id ? saved : b))));
+  /*
+   * Update a book in the backend.
+   */
+  const handleUpdateBook = (
+      id,
+      updatedBook
+  ) => {
+    api
+        .put(
+            `/rest/books/${id}`,
+            updatedBook
+        )
+        .then((response) => {
+          setBooks((currentBooks) =>
+              currentBooks.map((book) =>
+                  book.id === id
+                      ? response.data
+                      : book
+              )
+          );
+        })
+        .catch((error) => {
+          console.error(
+              'Update error:',
+              error
+          );
+
+          alert(
+              'Update failed. Only administrators can update books.'
+          );
+        });
   };
 
-  if (loading) return <h2>Connecting to DigitalReads RSA Server...</h2>;
+  if (loading) {
+    return (
+        <h2>
+          Connecting to DigitalReads RSA
+          Server...
+        </h2>
+    );
+  }
 
+  /*
+   * Display the login form when there is no token.
+   */
   if (!token) {
     return (
         <div className="login-container">
           <h1>DigitalReads Login</h1>
+
           <form onSubmit={handleLogin}>
-            <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} />
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-            <button type="submit">Get RSA Token</button>
+            <div>
+              <label htmlFor="username">
+                Username
+              </label>
+
+              <input
+                  id="username"
+                  type="text"
+                  value={username}
+                  onChange={(event) =>
+                      setUsername(
+                          event.target.value
+                      )
+                  }
+                  required
+              />
+            </div>
+
+            <div>
+              <label htmlFor="password">
+                Password
+              </label>
+
+              <input
+                  id="password"
+                  type="password"
+                  value={password}
+                  onChange={(event) =>
+                      setPassword(
+                          event.target.value
+                      )
+                  }
+                  required
+              />
+            </div>
+
+            <button type="submit">
+              Get RSA Token
+            </button>
           </form>
         </div>
     );
   }
 
   return (
-      <div className="app-container" style={{ maxWidth: '900px', margin: '0 auto', padding: '20px' }}>
-        <Navbar username={username} onLogout={() => setToken(null)} />
+      <div
+          className="app-container"
+          style={{
+            maxWidth: '900px',
+            margin: '0 auto',
+            padding: '20px'
+          }}
+      >
+        <Navbar
+            username={username}
+            onLogout={logout}
+        />
 
         <Routes>
-          <Route path="/" element={<Home />} />
+          <Route
+              path="/"
+              element={<Home />}
+          />
 
-          <Route path="/inventory" element={
-            <div className="book-list" style={{ display: 'flex', flexDirection: 'column' }}>
-              <h1>Inventory Management</h1>
-              {books.map((b) => (
-                  <Book key={b.id} {...b} onDelete={handleDeleteBook} onUpdate={handleUpdateBook} />
-              ))}
-            </div>
-          } />
+          <Route
+              element={<ProtectedRoute />}
+          >
+            <Route
+                path="/inventory"
+                element={
+                  <div className="book-list">
+                    <h1>
+                      Inventory Management
+                    </h1>
 
-          <Route path="/add" element={
-            <BookForm token={token} onBookAdded={handleAddBook} />
-          } />
+                    <p>
+                      Current role:{' '}
+                      <strong>
+                        {isAdmin
+                            ? 'Administrator'
+                            : 'User'}
+                      </strong>
+                    </p>
+
+                    {books.length === 0 ? (
+                        <p>
+                          No books were found.
+                        </p>
+                    ) : (
+                        <div
+                            style={{
+                              display: 'flex',
+                              flexDirection:
+                                  'column'
+                            }}
+                        >
+                          {books.map((book) => (
+                              <Book
+                                  key={book.id}
+                                  {...book}
+                                  onDelete={
+                                    handleDeleteBook
+                                  }
+                                  onUpdate={
+                                    handleUpdateBook
+                                  }
+                              />
+                          ))}
+                        </div>
+                    )}
+                  </div>
+                }
+            />
+
+            <Route
+                path="/add"
+                element={
+                  <div>
+                    <h1>
+                      Add to Digital Library
+                    </h1>
+
+                    <BookForm
+                        onBookAdded={
+                          handleAddBook
+                        }
+                    />
+                  </div>
+                }
+            />
+          </Route>
         </Routes>
       </div>
   );

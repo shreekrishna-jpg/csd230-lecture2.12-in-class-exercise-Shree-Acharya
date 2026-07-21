@@ -8,6 +8,7 @@ import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -35,59 +36,170 @@ public class WebSecurityConfig {
     }
 
     @Bean
-    public AuthenticationManager authManager(UserDetailsService userDetailsService, PasswordEncoder passwordEncoder) {
-        // REQUIRED: Spring Security 7 requires UserDetailsService in the constructor
-        var authProvider = new DaoAuthenticationProvider(userDetailsService);
+    public AuthenticationManager authManager(
+            UserDetailsService userDetailsService,
+            PasswordEncoder passwordEncoder) {
+
+        var authProvider =
+                new DaoAuthenticationProvider(userDetailsService);
+
         authProvider.setPasswordEncoder(passwordEncoder);
+
         return new ProviderManager(authProvider);
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http) throws Exception {
+
         return http
-                .csrf(csrf -> csrf.disable()) // Stateless APIs disable CSRF
+                .csrf(csrf -> csrf.disable())
+
                 .authorizeHttpRequests(auth -> auth
-                        // 1. PERMIT the React "Front Door" and its compiled assets
-                        .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico").permitAll()
 
-                        // 2. PERMIT the Handshake paths
-                        .requestMatchers("/api/auth/token", "/h2-console/**", "/error").permitAll()
+                        /*
+                         * Public React application files.
+                         */
+                        .requestMatchers(
+                                "/",
+                                "/index.html",
+                                "/assets/**",
+                                "/favicon.ico"
+                        ).permitAll()
 
-                        // 3. PERMIT Swagger UI and its docs
-                        .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
+                        /*
+                         * Public authentication endpoints.
+                         */
+                        .requestMatchers(
+                                "/api/auth/token",
+                                "/h2-console/**",
+                                "/error"
+                        ).permitAll()
 
-                        // 4. SECURE the Data paths
-                        .requestMatchers("/api/rest/**").hasAnyRole("ADMIN", "USER")
-                        .anyRequest().authenticated()
+                        /*
+                         * Public Swagger endpoints.
+                         */
+                        .requestMatchers(
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/v3/api-docs/**"
+                        ).permitAll()
 
+                        /*
+                         * Only administrators can add data.
+                         */
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/rest/**"
+                        ).hasAuthority("ADMIN")
+
+                        /*
+                         * Only administrators can update data.
+                         */
+                        .requestMatchers(
+                                HttpMethod.PUT,
+                                "/api/rest/**"
+                        ).hasAuthority("ADMIN")
+
+                        /*
+                         * Only administrators can delete data.
+                         */
+                        .requestMatchers(
+                                HttpMethod.DELETE,
+                                "/api/rest/**"
+                        ).hasAuthority("ADMIN")
+
+                        /*
+                         * Administrators and users can read data.
+                         */
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/rest/**"
+                        ).hasAnyAuthority(
+                                "ADMIN",
+                                "USER"
+                        )
+
+                        .anyRequest()
+                        .authenticated()
                 )
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt ->
-                        jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())))
-                .headers(headers -> headers.frameOptions(frame -> frame.disable()))
+
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(
+                                SessionCreationPolicy.STATELESS
+                        )
+                )
+
+                .oauth2ResourceServer(oauth2 ->
+                        oauth2.jwt(jwt ->
+                                jwt.jwtAuthenticationConverter(
+                                        jwtAuthenticationConverter()
+                                )
+                        )
+                )
+
+                .headers(headers ->
+                        headers.frameOptions(frame ->
+                                frame.disable()
+                        )
+                )
+
                 .build();
     }
 
     @Bean
-    public JwtAuthenticationConverter jwtAuthenticationConverter() {
-        JwtGrantedAuthoritiesConverter grantedAuthoritiesConverter = new JwtGrantedAuthoritiesConverter();
-        grantedAuthoritiesConverter.setAuthorityPrefix(""); // Match our DB roles (ADMIN/USER)
-        grantedAuthoritiesConverter.setAuthoritiesClaimName("scope");
+    public JwtAuthenticationConverter
+    jwtAuthenticationConverter() {
 
-        JwtAuthenticationConverter jwtAuthenticationConverter = new JwtAuthenticationConverter();
-        jwtAuthenticationConverter.setJwtGrantedAuthoritiesConverter(grantedAuthoritiesConverter);
+        JwtGrantedAuthoritiesConverter
+                grantedAuthoritiesConverter =
+                new JwtGrantedAuthoritiesConverter();
+
+        /*
+         * Keep ADMIN and USER without adding ROLE_.
+         */
+        grantedAuthoritiesConverter
+                .setAuthorityPrefix("");
+
+        grantedAuthoritiesConverter
+                .setAuthoritiesClaimName("scope");
+
+        JwtAuthenticationConverter
+                jwtAuthenticationConverter =
+                new JwtAuthenticationConverter();
+
+        jwtAuthenticationConverter
+                .setJwtGrantedAuthoritiesConverter(
+                        grantedAuthoritiesConverter
+                );
+
         return jwtAuthenticationConverter;
     }
 
     @Bean
     JwtDecoder jwtDecoder() {
-        return NimbusJwtDecoder.withPublicKey(rsaKeys.publicKey()).build();
+        return NimbusJwtDecoder
+                .withPublicKey(
+                        rsaKeys.publicKey()
+                )
+                .build();
     }
 
     @Bean
     JwtEncoder jwtEncoder() {
-        JWK jwk = new RSAKey.Builder(rsaKeys.publicKey()).privateKey(rsaKeys.privateKey()).build();
-        JWKSource<SecurityContext> jwks = new ImmutableJWKSet<>(new JWKSet(jwk));
+        JWK jwk = new RSAKey.Builder(
+                rsaKeys.publicKey()
+        )
+                .privateKey(
+                        rsaKeys.privateKey()
+                )
+                .build();
+
+        JWKSource<SecurityContext> jwks =
+                new ImmutableJWKSet<>(
+                        new JWKSet(jwk)
+                );
+
         return new NimbusJwtEncoder(jwks);
     }
 }
